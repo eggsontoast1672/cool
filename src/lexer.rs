@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::iter::Peekable;
 use std::str::Chars;
 
 /// A peekable iterator to arbitrary depth.
@@ -131,49 +132,161 @@ impl TokenKind {
     }
 }
 
-
 const fn is_whitespace(ch: char) -> bool {
     ch == '\n' || ch == '\x0c' || ch == '\r' || ch == '\t' || ch == '\x0b'
 }
 
-/// The type of the source character stream.
-///
-/// Another natural design choice here would have been to make each stream manipulation function
-/// generic over the iterator. In my opinion, this is unnecessarily complicated since they will only
-/// ever be instantiated once. If I ever need to change the iterator I am using, I need only change
-/// it here.
-type Stream<'a> = ArbitraryPeekable<Chars<'a>>;
-
-fn get_next_token(stream: &mut Stream) -> Option<Token> {
-    let token = match stream.next()? {
-        '{' => Token::new(TokenKind::DelimBraceLeft),
-        '}' => Token::new(TokenKind::DelimBraceRight),
-        ':' => Token::new(TokenKind::DelimColon),
-        '(' => Token::new(TokenKind::DelimParenLeft),
-        ')' => Token::new(TokenKind::DelimParenRight),
-        ';' => Token::new(TokenKind::DelimSemicolon),
-        '.' => Token::new(TokenKind::OperatorDot),
-        '@' => Token::new(TokenKind::OperatorAt),
-        '~' => Token::new(TokenKind::OperatorTilde),
-        '*' => Token::new(TokenKind::OperatorStar),
-        '/' => Token::new(TokenKind::OperatorSlash),
-        '+' => Token::new(TokenKind::OperatorPlus),
-        '-' => Token::new(TokenKind::OperatorMinus),
-        '<' => Token::new(TokenKind::OperatorLess),
-        '=' => Token::new(TokenKind::OperatorEqual),
-        ch => Token::with_lexeme(TokenKind::Invalid, ch),
-    };
-
-    Some(token)
+struct Lexer<'a> {
+    chars: Chars<'a>,
 }
 
-pub fn tokenize_source(source: &str) -> Result<Vec<Token>, ()> {
-    let mut tokens = Vec::new();
-    let mut chars = ArbitraryPeekable::new(source.chars());
-
-    while let Some(token) = get_next_token(&mut chars) {
-        tokens.push(token);
+impl<'a> Lexer<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            chars: source.chars(),
+        }
     }
 
-    Ok(tokens)
+    fn next_token(&mut self) -> Option<Result<Token, ()>> {
+        if let Err(()) = self.skip_ignored_chars() {
+            return Some(Err(()));
+        }
+
+        let token = match self.chars.next()? {
+            '{' => Token::new(TokenKind::DelimBraceLeft),
+            '}' => Token::new(TokenKind::DelimBraceRight),
+            ':' => Token::new(TokenKind::DelimColon),
+            '(' => Token::new(TokenKind::DelimParenLeft),
+            ')' => Token::new(TokenKind::DelimParenRight),
+            ';' => Token::new(TokenKind::DelimSemicolon),
+            '.' => Token::new(TokenKind::OperatorDot),
+            '@' => Token::new(TokenKind::OperatorAt),
+            '~' => Token::new(TokenKind::OperatorTilde),
+            '*' => Token::new(TokenKind::OperatorStar),
+            '/' => Token::new(TokenKind::OperatorSlash),
+            '+' => Token::new(TokenKind::OperatorPlus),
+            '-' => Token::new(TokenKind::OperatorMinus),
+            '<' => Token::new(TokenKind::OperatorLess),
+            '=' => Token::new(TokenKind::OperatorEqual),
+            ch => Token::with_lexeme(TokenKind::Invalid, ch),
+        };
+
+        Some(Ok(token))
+    }
+
+    /// Skip all whitespace and comments.
+    ///
+    /// This operation is indeed fallible. Consult [`Self::skip_multi_line_comment`] to see why.
+    fn skip_ignored_chars(&mut self) -> Result<(), ()> {
+        while self.peek_char().is_some() {
+            self.skip_whitespace();
+
+            if self.stream_starts_with("--") {
+                self.skip_single_line_comment();
+            } else if self.stream_starts_with("(*") {
+                self.skip_multi_line_comment()?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn skip_whitespace(&mut self) {
+        while let Some(ch) = self.peek_char() {
+            if is_whitespace(ch) {
+                self.chars.next();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Skip past the next single line comment.
+    ///
+    /// This function assumes that the "--" has already been located at the start of the stream, so
+    /// that the consumption of a comment on this line is appropriate.
+    fn skip_single_line_comment(&mut self) {
+        while let Some(ch) = self.chars.next() {
+            if ch == '\n' {
+                break;
+            }
+        }
+    }
+
+    /// Skip past the next multi line comment.
+    ///
+    /// This function assumes that the "(*" has already been located at the start of the stream, so
+    /// that the consumption of a multi line comment is appropriate. Note that this operation is
+    /// fallible, since it is an unrecoverable lexing error to reach EOF while inside of a multi
+    /// line comment.
+    fn skip_multi_line_comment(&mut self) -> Result<(), ()> {
+        self.chars.nth(1);
+
+        let mut nesting_depth = 1;
+
+        while nesting_depth > 0 {
+            // All we have to do is check the condition here. Since lexing ends as soon as we
+            // encounter this error, there is no state that we need to preserve. Therefore whatever
+            // the rest of the function does is not of any concern.
+            if self.peek_char().is_none() {
+                return Err(());
+            }
+
+            if self.stream_starts_with("(*") {
+                self.chars.nth(1);
+                nesting_depth += 1;
+            } else if self.stream_starts_with("*)") {
+                self.chars.nth(1);
+                nesting_depth -= 1;
+            } else {
+                self.next();
+            }
+        }
+
+        Ok(())
+    }
+
+    fn peek_char(&mut self) -> Option<char> {
+        self.peek_char_depth(0)
+    }
+
+    fn peek_char_depth(&mut self, depth: usize) -> Option<char> {
+        self.chars.clone().nth(depth)
+    }
+
+    fn stream_starts_with(&self, prefix: &str) -> bool {
+        let mut num_iterations = 0;
+
+        for (lhs, rhs) in self.chars.clone().zip(prefix.chars()) {
+            num_iterations += 1;
+            if lhs != rhs {
+                return false;
+            }
+        }
+
+        num_iterations == prefix.len()
+    }
+}
+
+impl<'a> Iterator for Lexer<'a> {
+    type Item = Result<Token, ()>;
+
+    /// Try to get the next token.
+    ///
+    /// There are certain combinations of characters that produce unrecoverable errors in the
+    /// stream. For instance, an unescaped newline while lexing a string is considered an
+    /// unrecoverable error. For this reason, if this function ever returns an [`Err`] variant, the
+    /// rest of the stream must be treated as invalid.
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_token()
+    }
+}
+
+/// Tokenize a source code string.
+///
+/// Most invalid tokens will not cause this function to return an error. Rather, they will generate
+/// invalid tokens in the stream which are later handled by the parser. However, some errors are not
+/// recoverable, and if such a case is encountered, an error is returned.
+pub fn tokenize_source(source: &str) -> Result<Vec<Token>, ()> {
+    Lexer::new(source).collect()
 }
