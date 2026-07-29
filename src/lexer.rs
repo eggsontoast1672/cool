@@ -1,3 +1,5 @@
+use std::iter::Peekable;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     DelimBraceLeft,
@@ -68,91 +70,94 @@ impl TokenKind {
     }
 }
 
+fn consume_and_return<I>(stream: &mut I, kind: TokenKind) -> Token
+where
+    I: Iterator,
+{
+    stream.next();
+    Token::new(kind)
+}
+
+fn get_next_token<I>(stream: &mut Peekable<I>) -> Option<Token>
+where
+    I: Iterator<Item = char>,
+{
+    let ch = stream.next()?;
+
+    match ch {
+        c if c.is_whitespace() => {
+            stream.next();
+        }
+        '-' => {
+            stream.next();
+            if stream.peek() == Some(&'-') {
+                stream.next();
+                while let Some(&next_ch) = stream.peek() {
+                    if next_ch == '\n' {
+                        break;
+                    }
+                    stream.next();
+                }
+            }
+        }
+        '{' => return Some(Token::new(TokenKind::DelimBraceLeft)),
+        '}' => return Some(Token::new(TokenKind::DelimBraceRight)),
+        '(' => return Some(Token::new(TokenKind::DelimParenLeft)),
+        ')' => return Some(Token::new(TokenKind::DelimParenRight)),
+        ';' => return Some(Token::new(TokenKind::DelimSemicolon)),
+        ':' => return Some(Token::new(TokenKind::SymbolColon)),
+        c if c.is_ascii_digit() => {
+            let mut literal = String::new();
+            while let Some(&digit) = stream.peek() {
+                if digit.is_ascii_digit() {
+                    literal.push(digit);
+                    stream.next();
+                } else {
+                    break;
+                }
+            }
+
+            return Some(Token::with_lexeme(TokenKind::VariableInteger, literal));
+        }
+        c if c.is_ascii_alphabetic() || c == '_' => {
+            let mut text = String::new();
+            while let Some(&next_ch) = stream.peek() {
+                if next_ch.is_ascii_alphanumeric() || next_ch == '_' {
+                    text.push(next_ch);
+                    stream.next();
+                } else {
+                    break;
+                }
+            }
+
+            let kind = match text.as_str() {
+                "class" => TokenKind::KeywordClass,
+                "inherits" => TokenKind::KeywordInherits,
+                _ => TokenKind::VariableIdentifierObject,
+            };
+
+            let token = if matches!(kind, TokenKind::VariableIdentifierObject) {
+                Token::with_lexeme(kind, text)
+            } else {
+                Token::new(kind)
+            };
+
+            return Some(token);
+        }
+        _ => {
+            stream.next();
+        }
+    }
+
+    get_next_token(stream)
+}
+
 pub fn tokenize_source(source: &str) -> Result<Vec<Token>, ()> {
     let mut tokens = Vec::new();
     let mut chars = source.chars().peekable();
 
-    while let Some(&ch) = chars.peek() {
-        match ch {
-            c if c.is_whitespace() => {
-                chars.next();
-            }
-            '-' => {
-                chars.next();
-                if chars.peek() == Some(&'-') {
-                    chars.next();
-                    while let Some(&next_ch) = chars.peek() {
-                        if next_ch == '\n' {
-                            break;
-                        }
-                        chars.next();
-                    }
-                }
-            }
-            '{' => {
-                tokens.push(Token::new(TokenKind::DelimBraceLeft));
-                chars.next();
-            }
-            '}' => {
-                tokens.push(Token::new(TokenKind::DelimBraceRight));
-                chars.next();
-            }
-            '(' => {
-                tokens.push(Token::new(TokenKind::DelimParenLeft));
-                chars.next();
-            }
-            ')' => {
-                tokens.push(Token::new(TokenKind::DelimParenRight));
-                chars.next();
-            }
-            ';' => {
-                tokens.push(Token::new(TokenKind::DelimSemicolon));
-                chars.next();
-            }
-            ':' => {
-                tokens.push(Token::new(TokenKind::SymbolColon));
-                chars.next();
-            }
-            c if c.is_ascii_digit() => {
-                let mut literal = String::new();
-                while let Some(&digit) = chars.peek() {
-                    if digit.is_ascii_digit() {
-                        literal.push(digit);
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                tokens.push(Token::with_lexeme(TokenKind::VariableInteger, literal));
-            }
-            c if c.is_ascii_alphabetic() || c == '_' => {
-                let mut text = String::new();
-                while let Some(&next_ch) = chars.peek() {
-                    if next_ch.is_ascii_alphanumeric() || next_ch == '_' {
-                        text.push(next_ch);
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-
-                let kind = match text.as_str() {
-                    "class" => TokenKind::KeywordClass,
-                    "inherits" => TokenKind::KeywordInherits,
-                    _ => TokenKind::VariableIdentifierObject,
-                };
-
-                let token = if matches!(kind, TokenKind::VariableIdentifierObject) {
-                    Token::with_lexeme(kind, text)
-                } else {
-                    Token::new(kind)
-                };
-                tokens.push(token);
-            }
-            _ => {
-                chars.next();
-            }
-        }
+    while let Some(token) = get_next_token(&mut chars) {
+        tokens.push(token);
     }
 
     Ok(tokens)
