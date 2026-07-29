@@ -6,10 +6,41 @@ pub enum TokenKind {
     DelimParenRight,
     DelimSemicolon,
     KeywordClass,
+    KeywordElse,
+    KeywordFalse,
+    KeywordFi,
+    KeywordIf,
+    KeywordIn,
     KeywordInherits,
-    PuncColon,
-    VarIdent,
-    VarInt,
+    KeywordIsvoid,
+    KeywordLet,
+    KeywordLoop,
+    KeywordPool,
+    KeywordThen,
+    KeywordWhile,
+    KeywordCase,
+    KeywordEsac,
+    KeywordNew,
+    KeywordOf,
+    KeywordNot,
+    KeywordTrue,
+    OperatorDot,
+    OperatorAt,
+    OperatorTilde,
+    OperatorStar,
+    OperatorSlash,
+    OperatorPlus,
+    OperatorMinus,
+    OperatorLessEqual,
+    OperatorLess,
+    OperatorEqual,
+    OperatorArrow,
+    SymbolColon,
+    VariableIdentifierObject,
+    VariableIdentifierType,
+    VariableInteger,
+    VariableString,
+    Invalid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +50,7 @@ pub struct Token {
 }
 
 impl Token {
-    pub fn new(kind: TokenKind) -> Self {
+    pub const fn new(kind: TokenKind) -> Self {
         Self { kind, lexeme: None }
     }
 
@@ -33,11 +64,11 @@ impl Token {
 
 impl TokenKind {
     pub fn is_literal(&self) -> bool {
-        matches!(self, TokenKind::VarInt)
+        matches!(self, TokenKind::VariableInteger)
     }
 }
 
-pub fn lex(source: &str) -> Vec<Token> {
+pub fn tokenize_source(source: &str) -> Result<Vec<Token>, ()> {
     let mut tokens = Vec::new();
     let mut chars = source.chars().peekable();
 
@@ -79,7 +110,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                 chars.next();
             }
             ':' => {
-                tokens.push(Token::new(TokenKind::PuncColon));
+                tokens.push(Token::new(TokenKind::SymbolColon));
                 chars.next();
             }
             c if c.is_ascii_digit() => {
@@ -92,7 +123,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                         break;
                     }
                 }
-                tokens.push(Token::with_lexeme(TokenKind::VarInt, literal));
+                tokens.push(Token::with_lexeme(TokenKind::VariableInteger, literal));
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
                 let mut text = String::new();
@@ -108,10 +139,10 @@ pub fn lex(source: &str) -> Vec<Token> {
                 let kind = match text.as_str() {
                     "class" => TokenKind::KeywordClass,
                     "inherits" => TokenKind::KeywordInherits,
-                    _ => TokenKind::VarIdent,
+                    _ => TokenKind::VariableIdentifierObject,
                 };
 
-                let token = if matches!(kind, TokenKind::VarIdent) {
+                let token = if matches!(kind, TokenKind::VariableIdentifierObject) {
                     Token::with_lexeme(kind, text)
                 } else {
                     Token::new(kind)
@@ -124,5 +155,5 @@ pub fn lex(source: &str) -> Vec<Token> {
         }
     }
 
-    tokens
+    Ok(tokens)
 }

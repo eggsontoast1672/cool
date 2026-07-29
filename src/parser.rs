@@ -65,7 +65,7 @@ impl<'a> Parser<'a> {
             TokenKind::DelimParenRight,
             "Expected ')' after parameter list",
         );
-        self.consume(TokenKind::PuncColon, "Expected ':' before return type");
+        self.consume(TokenKind::SymbolColon, "Expected ':' before return type");
         let return_type = self.parse_identifier("Expected return type");
         self.consume(TokenKind::DelimBraceLeft, "Expected '{' before method body");
         let body = self.parse_expression();
@@ -84,7 +84,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expression(&mut self) -> ast::Expression {
-        if self.matches(TokenKind::VarInt) {
+        if self.matches(TokenKind::VariableInteger) {
             let lexeme = self
                 .previous()
                 .lexeme
@@ -101,7 +101,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_identifier(&mut self, error: &str) -> String {
-        if self.matches(TokenKind::VarIdent) {
+        if self.matches(TokenKind::VariableIdentifierObject) {
             self.previous()
                 .lexeme
                 .clone()
