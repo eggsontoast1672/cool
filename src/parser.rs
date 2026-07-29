@@ -65,7 +65,7 @@ impl<'a> Parser<'a> {
             TokenKind::DelimParenRight,
             "Expected ')' after parameter list",
         );
-        self.consume(TokenKind::SymbolColon, "Expected ':' before return type");
+        self.consume(TokenKind::DelimColon, "Expected ':' before return type");
         let return_type = self.parse_identifier("Expected return type");
         self.consume(TokenKind::DelimBraceLeft, "Expected '{' before method body");
         let body = self.parse_expression();
