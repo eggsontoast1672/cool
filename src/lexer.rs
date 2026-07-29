@@ -132,8 +132,64 @@ impl TokenKind {
     }
 }
 
+/// Check if the given character can start an identifier.
+///
+/// # Examples
+///
+/// ```rust
+/// use cool::lexer::is_ident_start;
+///
+/// assert!(is_ident_start('a'));   // Lowercase letters work
+/// assert!(is_ident_start('G'));   // Uppercase letters too
+/// assert!(is_ident_start('_'));   // Underscores too
+/// assert!(!is_ident_start('6'));  // Not digits!
+/// ```
+pub const fn is_ident_start(ch: char) -> bool {
+    ('A' <= ch && ch <= 'Z') || ('a' <= ch && ch <= 'z') || ch == '_'
+}
+
+/// Check if the given character can be inside an identifier.
+///
+/// # Examples
+///
+/// ```rust
+/// use cool::lexer::is_ident_middle;
+///
+/// assert!(is_ident_start('a'));   // Lowercase letters work
+/// assert!(is_ident_start('G'));   // Uppercase letters too
+/// assert!(is_ident_start('_'));   // Underscores too
+/// assert!(is_ident_start('6'));  // Digits too, unlike `is_ident_start`
+/// ```
+pub const fn is_ident_middle(ch: char) -> bool {
+    is_ident_start(ch) || ('0' <= ch && ch <= '9')
+}
+
+/// Check if the given string is a type identifier.
+///
+/// According to the Cool specification, an identifier names a type if and only if its first
+/// character is an uppercase letter, as outlined in section 10.1 on page 14. Note that this
+/// function will not detect keywords, since that is not its job. The behavior is not specified if
+/// the given string is not an identifier.
+///
+/// # Examples
+///
+/// ```rust
+/// use cool::lexer::is_type_ident;
+///
+/// assert!(is_type_ident("SomeType"));     // This begins with a capital, so is a type
+/// assert!(is_type_ident("SELF_TYPE"));    // Special type defined by the spec
+/// assert!(!is_type_ident("notAType"))     // Begins with lowercase, so not a type
+/// assert!(!is_type_ident("_also_not"))    // Begins with underscore, so not a type
+/// assert!(!is_type_ident("self"));        // Special object identifier
+/// ```
+pub fn is_type_ident(ident: &str) -> bool {
+    assert!(!ident.is_empty());
+    let first = ident.chars().next().unwrap();
+    'A' <= first && first <= 'Z'
+}
+
 const fn is_whitespace(ch: char) -> bool {
-    ch == '\n' || ch == '\x0c' || ch == '\r' || ch == '\t' || ch == '\x0b'
+    ch == ' ' || ch == '\n' || ch == '\x0c' || ch == '\r' || ch == '\t' || ch == '\x0b'
 }
 
 struct Lexer<'a> {
@@ -168,6 +224,7 @@ impl<'a> Lexer<'a> {
             '-' => Token::new(TokenKind::OperatorMinus),
             '<' => Token::new(TokenKind::OperatorLess),
             '=' => Token::new(TokenKind::OperatorEqual),
+            ch if is_ident_start(ch) => self.next_ident(ch),
             ch => Token::with_lexeme(TokenKind::Invalid, ch),
         };
 
@@ -178,13 +235,15 @@ impl<'a> Lexer<'a> {
     ///
     /// This operation is indeed fallible. Consult [`Self::skip_multi_line_comment`] to see why.
     fn skip_ignored_chars(&mut self) -> Result<(), ()> {
-        while self.peek_char().is_some() {
+        loop {
             self.skip_whitespace();
 
             if self.stream_starts_with("--") {
                 self.skip_single_line_comment();
             } else if self.stream_starts_with("(*") {
                 self.skip_multi_line_comment()?;
+            } else {
+                break;
             }
         }
 
@@ -244,6 +303,36 @@ impl<'a> Lexer<'a> {
         }
 
         Ok(())
+    }
+
+    /// Consume the next object or type identifier.
+    ///
+    /// The precondition for this function is that `first` satisfies [`is_ident_start`].
+    fn next_ident(&mut self, first: char) -> Token {
+        assert!(is_ident_start(first));
+
+        let mut ident = first.to_string();
+
+        while let Some(ch) = self.peek_char() {
+            if is_ident_middle(ch) {
+                ident.push(ch);
+                self.chars.next();
+            } else {
+                break;
+            }
+        }
+
+        // if is_type_ident(&ident) {
+        //     Token::with_lexeme(TokenKind::VariableIdentifierType, ident)
+        // } else {
+        //     Token::with_lexeme(TokenKind::VariableIdentifierObject, ident)
+        // }
+
+        if 'A' <= first && first <= 'Z' {
+            Token::with_lexeme(TokenKind::VariableIdentifierType, ident)
+        } else {
+            Token::with_lexeme(TokenKind::VariableIdentifierObject, ident)
+        }
     }
 
     fn peek_char(&mut self) -> Option<char> {
