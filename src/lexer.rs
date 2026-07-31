@@ -1,66 +1,4 @@
-use std::collections::VecDeque;
-use std::iter::Peekable;
 use std::str::Chars;
-
-/// A peekable iterator to arbitrary depth.
-///
-/// While the Rust standard library already contains a peeking iterator adapter (see
-/// [`std::iter::Peekable`]), its main flaw is that it can only peek one element at a time. This
-/// type aims to implement similar behavior but for arbitrarily many elements ahead.
-struct ArbitraryPeekable<I>
-where
-    I: Iterator,
-{
-    iter: I,
-
-    /// The usage of this buffer was inspired by the POSIX function `ungetc`. For arbitrary
-    /// iterators, peeking is a lie since the data may not even exist in memory until we call
-    /// `next`. The best we can do is save the element in a buffer and return a reference to
-    /// simulate peeking into some kind of storage.
-    buf: VecDeque<<I as Iterator>::Item>,
-}
-
-impl<I> ArbitraryPeekable<I>
-where
-    I: Iterator,
-{
-    fn new(iter: I) -> Self {
-        Self {
-            iter,
-            buf: VecDeque::new(),
-        }
-    }
-
-    fn peek(&mut self) -> Option<&<I as Iterator>::Item> {
-        self.peek_n(0)
-    }
-
-    fn peek_n(&mut self, n: usize) -> Option<&<I as Iterator>::Item> {
-        while self.buf.len() <= n {
-            match self.iter.next() {
-                Some(item) => self.buf.push_back(item),
-                None => break,
-            }
-        }
-
-        self.buf.get(n)
-    }
-}
-
-impl<I> Iterator for ArbitraryPeekable<I>
-where
-    I: Iterator,
-{
-    type Item = <I as Iterator>::Item;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if let Some(item) = self.buf.pop_front() {
-            return Some(item);
-        } else {
-            self.iter.next()
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
@@ -107,6 +45,15 @@ pub enum TokenKind {
     Invalid,
 }
 
+impl TokenKind {
+    fn is_ident(&self) -> bool {
+        matches!(
+            self,
+            Self::VariableIdentifierObject | Self::VariableIdentifierType
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     pub kind: TokenKind,
@@ -132,6 +79,10 @@ impl TokenKind {
     }
 }
 
+fn is_digit(ch: char) -> bool {
+    '0' <= ch && ch <= '9'
+}
+
 /// Check if the given character can start an identifier.
 ///
 /// # Examples
@@ -144,7 +95,7 @@ impl TokenKind {
 /// assert!(is_ident_start('_'));   // Underscores too
 /// assert!(!is_ident_start('6'));  // Not digits!
 /// ```
-pub const fn is_ident_start(ch: char) -> bool {
+pub fn is_ident_start(ch: char) -> bool {
     ('A' <= ch && ch <= 'Z') || ('a' <= ch && ch <= 'z') || ch == '_'
 }
 
@@ -160,7 +111,7 @@ pub const fn is_ident_start(ch: char) -> bool {
 /// assert!(is_ident_start('_'));   // Underscores too
 /// assert!(is_ident_start('6'));  // Digits too, unlike `is_ident_start`
 /// ```
-pub const fn is_ident_middle(ch: char) -> bool {
+pub fn is_ident_middle(ch: char) -> bool {
     is_ident_start(ch) || ('0' <= ch && ch <= '9')
 }
 
@@ -183,13 +134,51 @@ pub const fn is_ident_middle(ch: char) -> bool {
 /// assert!(!is_type_ident("self"));        // Special object identifier
 /// ```
 pub fn is_type_ident(ident: &str) -> bool {
-    assert!(!ident.is_empty());
-    let first = ident.chars().next().unwrap();
+    let first = ident.chars().next().expect("identifier cannot be empty");
     'A' <= first && first <= 'Z'
 }
 
-const fn is_whitespace(ch: char) -> bool {
+fn is_whitespace(ch: char) -> bool {
     ch == ' ' || ch == '\n' || ch == '\x0c' || ch == '\r' || ch == '\t' || ch == '\x0b'
+}
+
+/// Determine what kind of identifier a string is.
+///
+/// This function assumes that the string it has been given represents a valid identifier or
+/// keyword.
+fn get_ident_kind(ident: &str) -> TokenKind {
+    match ident {
+        "class" => TokenKind::KeywordClass,
+        "else" => TokenKind::KeywordElse,
+        "false" => TokenKind::KeywordFalse,
+        "fi" => TokenKind::KeywordFi,
+        "if" => TokenKind::KeywordIf,
+        "in" => TokenKind::KeywordIn,
+        "inherits" => TokenKind::KeywordInherits,
+        "isvoid" => TokenKind::KeywordIsvoid,
+        "let" => TokenKind::KeywordLet,
+        "loop" => TokenKind::KeywordLoop,
+        "pool" => TokenKind::KeywordPool,
+        "then" => TokenKind::KeywordThen,
+        "while" => TokenKind::KeywordWhile,
+        "case" => TokenKind::KeywordCase,
+        "esac" => TokenKind::KeywordEsac,
+        "new" => TokenKind::KeywordNew,
+        "of" => TokenKind::KeywordOf,
+        "not" => TokenKind::KeywordNot,
+        "true" => TokenKind::KeywordTrue,
+        _ if is_type_ident(ident) => TokenKind::VariableIdentifierType,
+        _ => TokenKind::VariableIdentifierObject,
+    }
+}
+
+/// An unrecoverable error generated while lexing.
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    EOFInsideComment,
+    EOFInsideString,
+    NewlineInsideString,
+    NullInsideString,
 }
 
 struct Lexer<'a> {
@@ -203,38 +192,52 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn next_token(&mut self) -> Option<Result<Token, ()>> {
-        if let Err(()) = self.skip_ignored_chars() {
-            return Some(Err(()));
+    fn next_token(&mut self) -> Option<Result<Token, Error>> {
+        if let Err(e) = self.skip_ignored_chars() {
+            return Some(Err(e));
         }
 
         let token = match self.chars.next()? {
-            '{' => Token::new(TokenKind::DelimBraceLeft),
-            '}' => Token::new(TokenKind::DelimBraceRight),
-            ':' => Token::new(TokenKind::DelimColon),
-            '(' => Token::new(TokenKind::DelimParenLeft),
-            ')' => Token::new(TokenKind::DelimParenRight),
-            ';' => Token::new(TokenKind::DelimSemicolon),
-            '.' => Token::new(TokenKind::OperatorDot),
-            '@' => Token::new(TokenKind::OperatorAt),
-            '~' => Token::new(TokenKind::OperatorTilde),
-            '*' => Token::new(TokenKind::OperatorStar),
-            '/' => Token::new(TokenKind::OperatorSlash),
-            '+' => Token::new(TokenKind::OperatorPlus),
-            '-' => Token::new(TokenKind::OperatorMinus),
-            '<' => Token::new(TokenKind::OperatorLess),
-            '=' => Token::new(TokenKind::OperatorEqual),
-            ch if is_ident_start(ch) => self.next_ident(ch),
-            ch => Token::with_lexeme(TokenKind::Invalid, ch),
+            '{' => Ok(Token::new(TokenKind::DelimBraceLeft)),
+            '}' => Ok(Token::new(TokenKind::DelimBraceRight)),
+            ':' => Ok(Token::new(TokenKind::DelimColon)),
+            '(' => Ok(Token::new(TokenKind::DelimParenLeft)),
+            ')' => Ok(Token::new(TokenKind::DelimParenRight)),
+            ';' => Ok(Token::new(TokenKind::DelimSemicolon)),
+            '.' => Ok(Token::new(TokenKind::OperatorDot)),
+            '@' => Ok(Token::new(TokenKind::OperatorAt)),
+            '~' => Ok(Token::new(TokenKind::OperatorTilde)),
+            '*' => Ok(Token::new(TokenKind::OperatorStar)),
+            '/' => Ok(Token::new(TokenKind::OperatorSlash)),
+            '+' => Ok(Token::new(TokenKind::OperatorPlus)),
+            '-' => Ok(Token::new(TokenKind::OperatorMinus)),
+            '=' => Ok(Token::new(TokenKind::OperatorEqual)),
+            '"' => self.next_string(),
+
+            '<' => match self.peek_char() {
+                Some('=') => {
+                    self.chars.next();
+                    Ok(Token::new(TokenKind::OperatorLessEqual))
+                }
+                Some('-') => {
+                    self.chars.next();
+                    Ok(Token::new(TokenKind::OperatorArrow))
+                }
+                _ => Ok(Token::new(TokenKind::OperatorLess)),
+            },
+
+            ch if is_digit(ch) => Ok(self.next_number(ch)),
+            ch if is_ident_start(ch) => Ok(self.next_ident(ch)),
+            ch => Ok(Token::with_lexeme(TokenKind::Invalid, ch)),
         };
 
-        Some(Ok(token))
+        Some(token)
     }
 
     /// Skip all whitespace and comments.
     ///
     /// This operation is indeed fallible. Consult [`Self::skip_multi_line_comment`] to see why.
-    fn skip_ignored_chars(&mut self) -> Result<(), ()> {
+    fn skip_ignored_chars(&mut self) -> Result<(), Error> {
         loop {
             self.skip_whitespace();
 
@@ -265,11 +268,9 @@ impl<'a> Lexer<'a> {
     /// This function assumes that the "--" has already been located at the start of the stream, so
     /// that the consumption of a comment on this line is appropriate.
     fn skip_single_line_comment(&mut self) {
-        while let Some(ch) = self.chars.next() {
-            if ch == '\n' {
-                break;
-            }
-        }
+        while let Some(ch) = self.chars.next()
+            && ch != '\n'
+        {}
     }
 
     /// Skip past the next multi line comment.
@@ -278,7 +279,7 @@ impl<'a> Lexer<'a> {
     /// that the consumption of a multi line comment is appropriate. Note that this operation is
     /// fallible, since it is an unrecoverable lexing error to reach EOF while inside of a multi
     /// line comment.
-    fn skip_multi_line_comment(&mut self) -> Result<(), ()> {
+    fn skip_multi_line_comment(&mut self) -> Result<(), Error> {
         self.chars.nth(1);
 
         let mut nesting_depth = 1;
@@ -288,7 +289,7 @@ impl<'a> Lexer<'a> {
             // encounter this error, there is no state that we need to preserve. Therefore whatever
             // the rest of the function does is not of any concern.
             if self.peek_char().is_none() {
-                return Err(());
+                return Err(Error::EOFInsideComment);
             }
 
             if self.stream_starts_with("(*") {
@@ -298,14 +299,48 @@ impl<'a> Lexer<'a> {
                 self.chars.nth(1);
                 nesting_depth -= 1;
             } else {
-                self.next();
+                self.chars.next();
             }
         }
 
         Ok(())
     }
 
-    /// Consume the next object or type identifier.
+    /// Consume the next string literal.
+    ///
+    /// This function assumes that the opening quotation mark has been consumed already.
+    fn next_string(&mut self) -> Result<Token, Error> {
+        let mut lexeme = String::new();
+
+        loop {
+            match self.chars.next() {
+                None => return Err(Error::EOFInsideString),
+                Some('\n') => return Err(Error::NewlineInsideString),
+                Some('\0') => return Err(Error::NullInsideString),
+                Some('"') => break,
+                Some(ch) => lexeme.push(ch),
+            }
+        }
+
+        Ok(Token::with_lexeme(TokenKind::VariableString, lexeme))
+    }
+
+    fn next_number(&mut self, first: char) -> Token {
+        assert!(is_digit(first));
+
+        let mut lexeme = first.to_string();
+
+        while let Some(ch) = self.peek_char()
+            && is_digit(ch)
+        {
+            lexeme.push(ch);
+            self.chars.next();
+        }
+
+        Token::with_lexeme(TokenKind::VariableInteger, lexeme)
+    }
+
+    /// Consume the next identifier or keyword.
     ///
     /// The precondition for this function is that `first` satisfies [`is_ident_start`].
     fn next_ident(&mut self, first: char) -> Token {
@@ -322,16 +357,12 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        // if is_type_ident(&ident) {
-        //     Token::with_lexeme(TokenKind::VariableIdentifierType, ident)
-        // } else {
-        //     Token::with_lexeme(TokenKind::VariableIdentifierObject, ident)
-        // }
+        let kind = get_ident_kind(&ident);
 
-        if 'A' <= first && first <= 'Z' {
-            Token::with_lexeme(TokenKind::VariableIdentifierType, ident)
+        if kind.is_ident() {
+            Token::with_lexeme(kind, ident)
         } else {
-            Token::with_lexeme(TokenKind::VariableIdentifierObject, ident)
+            Token::new(kind)
         }
     }
 
@@ -358,7 +389,7 @@ impl<'a> Lexer<'a> {
 }
 
 impl<'a> Iterator for Lexer<'a> {
-    type Item = Result<Token, ()>;
+    type Item = Result<Token, Error>;
 
     /// Try to get the next token.
     ///
@@ -376,6 +407,21 @@ impl<'a> Iterator for Lexer<'a> {
 /// Most invalid tokens will not cause this function to return an error. Rather, they will generate
 /// invalid tokens in the stream which are later handled by the parser. However, some errors are not
 /// recoverable, and if such a case is encountered, an error is returned.
-pub fn tokenize_source(source: &str) -> Result<Vec<Token>, ()> {
+pub fn tokenize_source(source: &str) -> Result<Vec<Token>, Error> {
     Lexer::new(source).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_stream_starts_with() {
+        let source = "Hello, world!";
+        let lexer = Lexer::new(source);
+
+        assert!(lexer.stream_starts_with("Hello"));
+        assert!(!lexer.stream_starts_with("Goodbye"));
+        assert!(!lexer.stream_starts_with("Ha"));
+    }
 }
