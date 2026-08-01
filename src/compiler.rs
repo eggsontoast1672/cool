@@ -1,22 +1,15 @@
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-
-use crate::lexer::tokenize_source as lex;
-use crate::parser::parse_tokens;
-
-pub fn compile_file(input_path: &Path, output_path: &Path) -> io::Result<PathBuf> {
-    let source = fs::read_to_string(input_path)?;
-    let tokens = lex(&source).unwrap();
-    let program = parse_tokens(&tokens);
-    let output = format!(
-        ";; Cool compiler output for {}\n;; class count: {}\n",
-        input_path.display(),
-        program.classes.len()
-    );
-    fs::write(output_path, output)?;
-    Ok(output_path.to_path_buf())
-}
+// pub fn compile_file(input_path: &Path, output_path: &Path) -> io::Result<PathBuf> {
+//     let source = fs::read_to_string(input_path)?;
+//     let tokens = lex(&source).unwrap();
+//     let program = parse_tokens(&tokens);
+//     let output = format!(
+//         ";; Cool compiler output for {}\n;; class count: {}\n",
+//         input_path.display(),
+//         program.classes.len()
+//     );
+//     fs::write(output_path, output)?;
+//     Ok(output_path.to_path_buf())
+// }
 
 // #[cfg(test)]
 // mod tests {
