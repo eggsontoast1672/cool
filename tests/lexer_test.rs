@@ -5,12 +5,13 @@ use cool::lexer::{self, Token, TokenKind};
 
 #[test]
 fn test_delimiters() {
-    let source = "{}:();";
+    let source = "{}:,();";
     let result = cool::lexer::tokenize_source(source).unwrap();
     let expected = vec![
         Token::new(TokenKind::DelimBraceLeft),
         Token::new(TokenKind::DelimBraceRight),
         Token::new(TokenKind::DelimColon),
+        Token::new(TokenKind::DelimComma),
         Token::new(TokenKind::DelimParenLeft),
         Token::new(TokenKind::DelimParenRight),
         Token::new(TokenKind::DelimSemicolon),
