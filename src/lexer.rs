@@ -107,10 +107,10 @@ pub fn is_ident_start(ch: char) -> bool {
 /// ```rust
 /// use cool::lexer::is_ident_middle;
 ///
-/// assert!(is_ident_start('a'));   // Lowercase letters work
-/// assert!(is_ident_start('G'));   // Uppercase letters too
-/// assert!(is_ident_start('_'));   // Underscores too
-/// assert!(is_ident_start('6'));  // Digits too, unlike `is_ident_start`
+/// assert!(is_ident_middle('a'));   // Lowercase letters work
+/// assert!(is_ident_middle('G'));   // Uppercase letters too
+/// assert!(is_ident_middle('_'));   // Underscores too
+/// assert!(is_ident_middle('6'));  // Digits too, unlike `is_ident_start`
 /// ```
 pub fn is_ident_middle(ch: char) -> bool {
     is_ident_start(ch) || ('0' <= ch && ch <= '9')
@@ -130,8 +130,8 @@ pub fn is_ident_middle(ch: char) -> bool {
 ///
 /// assert!(is_type_ident("SomeType"));     // This begins with a capital, so is a type
 /// assert!(is_type_ident("SELF_TYPE"));    // Special type defined by the spec
-/// assert!(!is_type_ident("notAType"))     // Begins with lowercase, so not a type
-/// assert!(!is_type_ident("_also_not"))    // Begins with underscore, so not a type
+/// assert!(!is_type_ident("notAType"));    // Begins with lowercase, so not a type
+/// assert!(!is_type_ident("_also_not"));   // Begins with underscore, so not a type
 /// assert!(!is_type_ident("self"));        // Special object identifier
 /// ```
 pub fn is_type_ident(ident: &str) -> bool {

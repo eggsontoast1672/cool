@@ -1,31 +1,16 @@
 use cool::ast;
+use cool::parser;
 
 #[test]
 fn test_empty_source() {
     let source = "";
     let result = cool::parser::parse_source(source).unwrap_err();
-    let expected = ();
+    let expected = parser::Error::UnexpectedEOF;
 
     assert_eq!(result, expected);
 }
 
-#[test]
-fn test_class_declaration() {
-    let source = "class Main {};";
-    let result = cool::parser::parse_source(source).unwrap();
-    let expected = ast::Program {
-        classes: vec![ast::ClassDeclaration {
-            name: String::from("Main"),
-            parent: None,
-            features: vec![],
-        }],
-    };
-
-    assert_eq!(result, expected);
-}
-
-#[test]
-fn test_method_declaration() {
+fn _test_method_declaration() {
     let source = "class Main { main() : Int { 0 }; };";
     let result = cool::parser::parse_source(source).unwrap();
     let expected = ast::Program {

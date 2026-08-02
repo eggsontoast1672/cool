@@ -1,8 +1,13 @@
 use crate::ast;
 use crate::lexer::{self, Token, TokenKind};
 
-type Error = ();
-type Result<T> = std::result::Result<T, Error>;
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    UnexpectedToken(Token),
+    UnexpectedEOF,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
 
 pub fn parse_tokens(tokens: &[Token]) -> Result<ast::Program> {
     let mut parser = Parser::new(tokens);
@@ -11,11 +16,12 @@ pub fn parse_tokens(tokens: &[Token]) -> Result<ast::Program> {
 
 /// Parse a Cool program from source code.
 pub fn parse_source(source: &str) -> Result<ast::Program> {
-    let tokens = lexer::tokenize_source(source).map_err(|_| ())?;
+    let tokens = lexer::tokenize_source(source).expect("todo");
     let mut parser = Parser::new(&tokens);
     parser.parse_program()
 }
 
+/// A wrapper around an array of tokens which supports stream-like operations.
 struct TokenStream<'a> {
     tokens: &'a [Token],
     position: usize,
@@ -36,10 +42,7 @@ impl<'a> TokenStream<'a> {
 
     /// Return true if the next token has the specified kind, false otherwise.
     fn check(&self, kind: TokenKind) -> bool {
-        match self.tokens.get(self.position) {
-            Some(token) if token.kind == kind => true,
-            Some(_) | None => false,
-        }
+        matches!(self.tokens.get(self.position), Some(token) if token.kind == kind)
     }
 
     /// Advance the stream to the next token.
@@ -52,23 +55,32 @@ impl<'a> TokenStream<'a> {
         }
     }
 
-    /// Consume a token, and generate an error if it is not present.
+    /// Consume the next token in the stream and return it if its kind matches the given kind, or
+    /// generate an error if the kinds do not match.
     ///
     /// For a function that does not generate an error when the next token does not match specified
     /// kind, consider using [`Self::consume_opt`].
-    fn consume(&mut self, kind: TokenKind, message: &str) -> Result<()> {
-        if !self.check(kind) {
-            eprintln!("[ERROR] {}", message);
-            Err(())
-        } else {
-            if self.has_tokens() {
-                self.position += 1;
-            }
+    fn consume(&mut self, kind: TokenKind) -> Result<&'a Token> {
+        let Some(token) = self.tokens.get(self.position) else {
+            return Err(Error::UnexpectedEOF);
+        };
 
-            Ok(())
+        if token.kind == kind {
+            self.advance();
+            Ok(token)
+        } else {
+            let token = token.clone();
+            Err(Error::UnexpectedToken(token))
         }
     }
 
+    /// If the kind of the next token in the stream matches the kind given, consume the token and
+    /// return `true`. If not, leave the stream unchanged and return `false`.
+    ///
+    /// This function is marked as `must_use` since it is typically an error to optionally consume a
+    /// token but not act on the information of whether or not it was consumed. For a version that
+    /// consumes a token of a particular kind but generates an error if it is not present, refer to
+    /// [`Self::consume`].
     #[must_use]
     fn consume_opt(&mut self, kind: TokenKind) -> bool {
         if self.check(kind) {
@@ -94,50 +106,43 @@ impl<'a> Parser<'a> {
     fn parse_program(&mut self) -> Result<ast::Program> {
         let mut classes = Vec::new();
         let required_first = self.parse_class_decl()?;
-        self.stream.consume(
-            TokenKind::DelimSemicolon,
-            "Expected ';' after class declaration",
-        )?;
+        self.stream.consume(TokenKind::DelimSemicolon)?;
         classes.push(required_first);
 
         while self.stream.has_tokens() {
             let decl = self.parse_class_decl()?;
             // TODO: There is some duplication here with the error message.
-            self.stream.consume(
-                TokenKind::DelimSemicolon,
-                "Expected ';' after class declaration",
-            )?;
+            self.stream.consume(TokenKind::DelimSemicolon)?;
             classes.push(decl);
         }
 
-        Ok(ast::Program { classes })
+        Ok(ast::Program {
+            classes,
+        })
     }
 
     fn parse_class_decl(&mut self) -> Result<ast::ClassDeclaration> {
-        self.stream
-            .consume(TokenKind::KeywordClass, "Expected 'class' keyword")?;
+        self.stream.consume(TokenKind::KeywordClass)?;
 
         let name = self.parse_type_ident()?;
         let parent = if self.stream.consume_opt(TokenKind::KeywordInherits) {
-            Some(self.parse_type_ident()?)
+            let parent = self.parse_type_ident()?;
+            Some(parent)
         } else {
             None
         };
 
-        self.stream
-            .consume(TokenKind::DelimBraceLeft, "Expected '{' after class header")?;
+        self.stream.consume(TokenKind::DelimBraceLeft)?;
 
-        let mut features = Vec::new();
+        let features = Vec::new();
 
-        while !self.stream.check(TokenKind::DelimBraceRight) {
-            let feature_decl = self.parse_feature_decl()?;
-            self.stream
-                .consume(TokenKind::DelimSemicolon, "Expected ';' after feature")?;
-            features.push(feature_decl);
-        }
+        // while !self.stream.check(TokenKind::DelimBraceRight) {
+        //     let feature_decl = self.parse_feature_decl()?;
+        //     self.stream.consume(TokenKind::DelimSemicolon, "Expected ';' after feature")?;
+        //     features.push(feature_decl);
+        // }
 
-        self.stream
-            .consume(TokenKind::DelimBraceRight, "Expected '}' after class body")?;
+        self.stream.consume(TokenKind::DelimBraceRight)?;
 
         Ok(ast::ClassDeclaration {
             name,
@@ -149,8 +154,7 @@ impl<'a> Parser<'a> {
     fn parse_feature_decl(&mut self) -> Result<ast::FeatureDeclaration> {
         let name = self.parse_object_ident()?;
 
-        self.stream
-            .consume(TokenKind::DelimParenLeft, "Expected '(' after method name")?;
+        self.stream.consume(TokenKind::DelimParenLeft)?;
 
         let params = if !self.stream.consume_opt(TokenKind::DelimParenRight) {
             let mut params = Vec::new();
@@ -168,26 +172,17 @@ impl<'a> Parser<'a> {
             Vec::new()
         };
 
-        self.stream.consume(
-            TokenKind::DelimParenRight,
-            "Expected ')' after parameter list",
-        )?;
-        self.stream
-            .consume(TokenKind::DelimColon, "Expected ':' before return type")?;
+        self.stream.consume(TokenKind::DelimParenRight)?;
+        self.stream.consume(TokenKind::DelimColon)?;
 
         let return_type = self.parse_type_ident()?;
 
-        self.stream
-            .consume(TokenKind::DelimBraceLeft, "Expected '{' before method body")?;
+        self.stream.consume(TokenKind::DelimBraceLeft)?;
 
         let body = self.parse_expr()?;
 
-        self.stream
-            .consume(TokenKind::DelimBraceRight, "Expected '}' after method body");
-        self.stream.consume(
-            TokenKind::DelimSemicolon,
-            "Expected ';' after method declaration",
-        );
+        self.stream.consume(TokenKind::DelimBraceRight)?;
+        self.stream.consume(TokenKind::DelimSemicolon)?;
 
         Ok(ast::FeatureDeclaration::Method {
             name,
@@ -199,8 +194,7 @@ impl<'a> Parser<'a> {
 
     fn parse_formal(&mut self) -> Result<ast::Declarator> {
         let var_name = self.parse_object_ident()?;
-        self.stream
-            .consume(TokenKind::DelimColon, "Expected ':' after identifier")?;
+        self.stream.consume(TokenKind::DelimColon)?;
         let type_name = self.parse_type_ident()?;
         Ok(ast::Declarator {
             identifier: var_name,
@@ -209,14 +203,19 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr(&mut self) -> Result<ast::Expression> {
-        todo!()
+        Ok(ast::Expression::IntLiteral(69))
     }
 
     fn parse_type_ident(&mut self) -> Result<String> {
-        todo!()
+        let token = self.stream.consume(TokenKind::VariableIdentifierType)?;
+        // FIXME: Our first clone of the project. Scary! This could get expensive if the type
+        // identifiers get really long in the source code, but I do not forsee that becoming an
+        // issue for a very long time.
+        let lexeme = token.lexeme.clone().expect("type identifiers should have lexemes");
+        Ok(lexeme)
     }
 
     fn parse_object_ident(&mut self) -> Result<String> {
-        todo!()
+        Ok(String::from("peepee poopoo"))
     }
 }
